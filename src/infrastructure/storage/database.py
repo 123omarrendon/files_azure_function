@@ -91,4 +91,16 @@ class Database(DataBaseReaderService):
                 'message':str(e)
             }
     
-
+    def get_sheets_by_file(self,proceso : str, sistema : str, archivo : str):
+        try:
+            conexion = pyodbc.connect(f'DRIVER={self.__driver};SERVER={self.__server};DATABASE={self.__database};UID={self.__user_name};PWD={self.__pass}')
+            cursor = conexion.cursor()
+            cursor.execute(f""" SELECT Valor FROM [conf].[ControlParametros] WHERE Proceso = '{proceso}' AND Sistema = '{sistema}' AND NombreArchivo = '{archivo}' AND  NombreParam = 'sheets'""") 
+            data = cursor.fetchone()
+            cursor.close()
+            conexion.close()
+            data = data[0]
+            return json.loads(data)
+        except Exception as e:
+            logging.error(e)
+            return None

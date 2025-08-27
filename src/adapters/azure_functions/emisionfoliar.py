@@ -10,7 +10,6 @@ from src.shared.utils.util import Util
 
 def emisionfoliar(req: func.HttpRequest) -> func.HttpResponse:
     init_time = time.time()
-
     try:
         req_body = req.get_json()
         proceso = req_body.get('proceso')
@@ -26,7 +25,6 @@ def emisionfoliar(req: func.HttpRequest) -> func.HttpResponse:
         db = Database()
         params = db.get_params(proceso, sistema, archivo)
         logging.warning(params)
-        # content = get_blob_content(blob_service, blob_path)
         data = blob_service.download_file_as_bytes(f"{params.get('message').get('SourcePath')}")
         ut = Util()
         year_file = ut.extrac_year_in_file(f"{params.get('message').get('SourceFileName')}")
