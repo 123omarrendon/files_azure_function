@@ -86,3 +86,33 @@ class StorageBlob(BlobReaderService):
                 'ok':False,
                 'message': str(e)
             }
+
+
+    def get_file_name_gps(self,path: str):
+        """
+            Lista todos los archivos con extensión .txt en una carpeta específica de Azure Blob Storage.
+
+            Args:
+                folder_path (str): La ruta de la carpeta dentro del contenedor
+                                (ej. 'carpeta/subcarpeta/').
+
+            Returns:
+                list: Una lista con los nombres completos de todos los archivos .txt encontrados.
+
+            Raises:
+                AzureError: Para errores relacionados con Azure Storage durante la operación.
+        """
+        try:
+            if not path.endswith('/'):
+                path += '/'
+            blob_list = self.__service_client.get_container_client(self.__container_name).list_blobs(
+                name_starts_with=path
+            )
+            txt_files = []
+            for blob in blob_list:
+                if blob.name.endswith('.txt') and not blob.name.endswith('/'):
+                    # txt_files.append(blob.name.replace(f"{path}",""))
+                    txt_files.append(blob.name)
+            return txt_files
+        except Exception as e:
+            logging.error(e)
