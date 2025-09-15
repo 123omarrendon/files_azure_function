@@ -9,6 +9,7 @@ from io import BytesIO
 from datetime import datetime
 
 
+
 class Util(object):
     """
         Clase de util para el procesamiento y transformación de datos.
@@ -671,7 +672,7 @@ class Util(object):
                     '# TRABAJADORES PROGRAMADOS': 'NUM_TRABAJADORES_PROGRAMADOS',
                     '# TRABAJADORES ASISTENTES': 'NUM_TRABAJADORES_ASISTENTES',
                     '% COBERTURA': 'PORCENTAJE_COBERTURA',
-                    'TEMÁTICA': 'TEMATICA',
+                    'TEMÝTICA': 'TEMATICA',
                     'ORIGEN':'FACILITADOR_ORIGEN',
                     'ENTIDAD':'FACILITADOR_ENTIDAD'
                 }
@@ -903,3 +904,105 @@ class Util(object):
             logging.error(f"Error en process_programasaspersion: {str(e)}")
             return {'ok': False, 'message': str(e)}
         
+    def process_gps(self, list_files:list, path: str):
+        try:
+            from src.infrastructure.storage.storage_blob import StorageBlob
+            st = StorageBlob()
+            dfConsolidado = pd.DataFrame()
+            for rutaarchivo in list_files:    
+                Piloto=""
+                Aeronave =""
+                Finca=""
+                nombreArchivo = rutaarchivo.replace(f"{path}","")
+                lineaRompimiento =[]
+                lineaArchivo=0
+                bloqueDatos=False
+                try:    
+                    import io
+                    archivo_ini = st.download_file_as_bytes(path = rutaarchivo)
+                    archivo = io.StringIO(archivo_ini.decode("utf-8")) 
+                    bloqueDatos=False
+                    for linea in archivo:            
+                        lineaArchivo+=1            
+                        if "Sw" in linea and "Start" in linea :
+                            bloqueDatos =True
+                            lineaRompimiento.append(lineaBloque)
+                        if "----------------------" in linea:
+                            if bloqueDatos:
+                                lineaRompimiento.append(lineaArchivo)
+                                bloqueDatos=False
+                            else:
+                                lineaBloque=lineaArchivo
+                        if "Pilot:" in linea:                
+                            Piloto,Aeronave,Finca = self.cargarVariables(linea)                
+                        elif "Log Start Time" in linea:
+                            fecha = linea.strip().split(":",maxsplit=1)[1].strip()
+                except FileNotFoundError:
+                    logging.error('El archivo no se encontró.')
+                    return None
+                except Exception as e:
+                    logging.error(f'Ocurrió un error: {e}')
+                    return None
+                lineaInicio = lineaRompimiento[0]
+                lineaFin= lineaRompimiento[1]
+                totalLineas = lineaFin-lineaInicio
+                anchoColumnas=[(0,4),(4,14),(14,23),(23,32),(32,39),(39,46),(46,53),(53,59),(59,66),(66,70),(70,79),(79,88),(88,93),(93,98),(98,103),(103,114),(114,126),(126,136)]
+                columnas=['SW',
+                'START_TIME',
+                'END_TIME',
+                'LINE_DIST_M',
+                'SPRAY_HA',
+                'AAVE_LTR_MIN',
+                'LTR_SW',
+                'LTR_HA',
+                'AAVE_SPD_KPH',
+                'AVE_HDG_DEG',
+                'AVE_X_TRK_M',
+                'AVE_AGL_M',
+                'AVE_DIF_AGE',
+                'SW_TM',
+                'LP_TM',
+                'STARTING_LATITUDE_DEG',
+                'STARTING_LONGITUDE_DEG',
+                'STARTING_ALTITUDE_METERS']
+                archivo.seek(0)
+                dfDatos =pd.read_fwf(archivo,skiprows=lineaInicio+2,nrows=totalLineas-4,colspecs=anchoColumnas)
+                dfDatos.columns = columnas
+                dfDatos["fecha"] = fecha
+                dfDatos["fechaConv"]= pd.to_datetime(dfDatos["fecha"])
+                dfDatos["Pilot"] = Piloto
+                dfDatos["Aircraft"] = Aeronave
+                dfDatos["Finca"] = Finca
+                dfDatos["Archivo"]=nombreArchivo
+                dfConsolidado = pd.concat([dfConsolidado,dfDatos])
+            # logging.warning(dfConsolidado)
+            dfConsolidado= dfConsolidado.astype(str)
+            count_rows = dfConsolidado.shape[0]
+            buffer = BytesIO()
+            dfConsolidado.to_parquet(buffer, index=False, engine='pyarrow')
+            buffer.seek(0)
+            parquet_bytes = buffer.read()
+            return {
+                "ok": True,
+                "message": parquet_bytes,
+                "count_rows": count_rows
+            }
+        except Exception as e:
+            logging.error(e,exc_info=True)
+            return None
+
+    def cargarVariables(self,linea):
+        lineaArray = linea.strip().split(";")
+        patron = r'"(.*?)"'
+        Finca=""
+        Piloto=""
+        Aerobave=""
+        for item in lineaArray:
+            if "Pilot" in item:
+                Piloto=re.findall(patron, item)[0].strip()
+            elif "Aircraft" in item:
+                Aeronave =re.findall(patron, item)[0]
+            elif "Job" in item or "Label" in item:
+                if Finca=="":
+                    Finca=re.findall(patron, item)[0]
+        return Piloto,Aeronave,Finca

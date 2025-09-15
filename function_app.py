@@ -5,6 +5,7 @@ from src.adapters.azure_functions.analisissuelos import analisissuelos
 from src.adapters.azure_functions.capacitacioncontrolb import capacitacioncontrolb
 from src.adapters.azure_functions.programadorppto import programadorppto
 from src.adapters.azure_functions.programasaspersion import programasaspersion
+from src.adapters.azure_functions.gps import gps
 
 app = func.FunctionApp()
 
@@ -32,6 +33,11 @@ def run_programadorppto(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="programasaspersion",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
 def run_programasaspersion(req: func.HttpRequest) -> func.HttpResponse:
     return programasaspersion(req)
+
+@app.route(route="gps",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
+def run_gps(req: func.HttpRequest) -> func.HttpResponse:
+    return gps(req)
+
    
    
    
