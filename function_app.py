@@ -2,6 +2,9 @@ import azure.functions as func
 from src.adapters.azure_functions.emisionfoliar import emisionfoliar
 from src.adapters.azure_functions.sensibilidad import sensibilidad
 from src.adapters.azure_functions.analisissuelos import analisissuelos
+from src.adapters.azure_functions.capacitacioncontrolb import capacitacioncontrolb
+from src.adapters.azure_functions.programadorppto import programadorppto
+from src.adapters.azure_functions.programasaspersion import programasaspersion
 
 app = func.FunctionApp()
 
@@ -17,4 +20,18 @@ def run_sensibilidad(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="analisissuelos",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
 def run_analisissuelos(req: func.HttpRequest) -> func.HttpResponse:
     return analisissuelos(req)
+
+@app.route(route="capacitacioncontrolb",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
+def run_capacitacioncontrolb(req: func.HttpRequest) -> func.HttpResponse:
+    return capacitacioncontrolb(req)
+
+@app.route(route="programadorppto",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
+def run_programadorppto(req: func.HttpRequest) -> func.HttpResponse:
+    return programadorppto(req)
+
+@app.route(route="programasaspersion",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
+def run_programasaspersion(req: func.HttpRequest) -> func.HttpResponse:
+    return programasaspersion(req)
+   
+   
    

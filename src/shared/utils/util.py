@@ -4,7 +4,9 @@ import pandas as pd
 import numpy as np
 import logging
 import re
+import unicodedata
 from io import BytesIO
+from datetime import datetime
 
 
 class Util(object):
@@ -106,7 +108,6 @@ class Util(object):
                 year = int(match.group(1))
                 return {'ok': True, 'message': year}
             else:
-                from datetime import datetime
                 current_year = datetime.now().year
                 return {'ok': True, 'message': current_year}
         except Exception as e:
@@ -140,23 +141,46 @@ class Util(object):
             df = df.drop(
                 columns=["Unnamed: 1", "Unnamed: 3", "Dosis Descriminatoria (ppm)"])
             df = df.rename(columns={"Unnamed: 5": "tipoDato"})
-            df[["Grupo Quimico", "Ingrediente"]] = df[[
-                "Grupo Quimico", "Ingrediente"]].ffill()
-            df = df[df["tipoDato"] == "% Inhibicion"]
-            df = df.drop(columns="tipoDato")
-            df = df.melt(id_vars=["Grupo Quimico", "Ingrediente"],
-                         var_name="Ano", value_name="porc_inhibicion")
-            df = df.rename(columns={'Grupo Quimico': 'Grupo'})
-            df['umbral'] = df['porc_inhibicion'].apply(self.asignar_umbral)
+            df[["Grupo Quimico", "Ingrediente"]] = df[["Grupo Quimico", "Ingrediente"]].ffill()
+
             df_umbrales = self.process_sensitivity_thresholds(data)
 
-            df = pd.merge(df, df_umbrales, on=['Grupo', 'umbral'], how='left')
+            #Resuelve los umbrales para Inhibicion
+            df_inhibicion = df[df["tipoDato"] == "% Inhibicion"]
+            df_inhibicion = df_inhibicion.drop(columns="tipoDato")
+            df_inhibicion = df_inhibicion.melt(id_vars=["Grupo Quimico", "Ingrediente"],var_name="Ano", value_name="porc_inhibicion")
+            df_inhibicion = df_inhibicion.rename(columns={'Grupo Quimico': 'Grupo'})
+            df_inhibicion['umbralInhibicion'] = df_inhibicion['porc_inhibicion'].apply(self.asignar_umbral)
+            
+            df_inhibicion = pd.merge(df_inhibicion, df_umbrales[['Grupo', 'colorInhibicion', 'umbralInhibicion']], on=['Grupo', 'umbralInhibicion'], how='left')
 
-            logging.warning(df)
-            logging.warning(df.columns)
-            count_rows = df.shape[0]
+            #Resuelve los umbrales para Reduccion
+            df_reduccion = df[df["tipoDato"] == "% Reduccion"]
+            df_reduccion = df_reduccion.drop(columns="tipoDato")
+            df_reduccion = df_reduccion.melt(id_vars=["Grupo Quimico", "Ingrediente"],var_name="Ano", value_name="porc_reduccion")
+            df_reduccion = df_reduccion.rename(columns={'Grupo Quimico': 'Grupo'})
+            df_reduccion['umbralReduccion'] = df_reduccion['porc_reduccion'].apply(self.asignar_umbral)
+
+            df_reduccion = pd.merge(df_reduccion, df_umbrales[['Grupo', 'colorReduccion', 'umbralReduccion']], on=['Grupo', 'umbralReduccion'], how='left')
+
+
+            df_consolidado = pd.merge(df_reduccion,df_inhibicion, on=["Grupo", "Ingrediente","Ano"], how='inner')
+
+            columnas_finales = [
+            'Grupo', 'Ingrediente', 'Ano',
+            'porc_inhibicion', 'umbralInhibicion', 'colorInhibicion',
+            'porc_reduccion', 'umbralReduccion', 'colorReduccion'
+            ]
+            
+            df_consolidado = df_consolidado[columnas_finales]
+            df_consolidado = df_consolidado[~(df_consolidado['porc_inhibicion'].isna() & df_consolidado['porc_reduccion'].isna())]
+            df_consolidado = df_consolidado.drop_duplicates(subset=['Grupo', 'Ingrediente', 'Ano'])
+
+            logging.warning(df_consolidado)
+            logging.warning(df_consolidado.columns)
+            count_rows = df_consolidado.shape[0]
             buffer = BytesIO()
-            df.to_parquet(buffer, index=False, engine='pyarrow')
+            df_consolidado.to_parquet(buffer, index=False, engine='pyarrow')
             buffer.seek(0)
             parquet_bytes = buffer.read()
             return {
@@ -188,9 +212,14 @@ class Util(object):
                                     si ocurre un error.
         """
         try:
-            df = pd.read_excel(data, sheet_name="Umbrales")
-            df = df.melt(id_vars="Grupo", var_name="color",
-                         value_name="umbral")
+            dfDatosUmbralesInhibicion = pd.read_excel(data, sheet_name="UmbralesInhibicion")
+            dfDatosUmbralesReduccion = pd.read_excel(data, sheet_name="UmbralesReduccion")
+
+            dfDatosUmbralesInhibicion = dfDatosUmbralesInhibicion.melt(id_vars="Grupo",var_name="colorInhibicion",value_name="umbralInhibicion")
+            dfDatosUmbralesReduccion = dfDatosUmbralesReduccion.melt(id_vars="Grupo",var_name="colorReduccion",value_name="umbralReduccion")
+
+            df = dfDatosUmbralesInhibicion.merge(dfDatosUmbralesReduccion, on =["Grupo"])
+
             return df
         except Exception as e:
             logging.error(e)
@@ -604,3 +633,273 @@ class Util(object):
             if rename_map:
                 df = df.rename(columns=rename_map)
         return df
+    
+    def process_capacitacioncontrolb(self, data: bytes):
+        try:
+                       
+            excel_file = pd.ExcelFile(BytesIO(data))
+            all_sheets = excel_file.sheet_names
+            
+            plan_sheets = []
+            pattern = r'^Plan\s+(\d{4})$' # 'Plan XXXX'
+            
+            for sheet_name in all_sheets:
+                match = re.match(pattern, sheet_name.strip())
+                if match:
+                    year = int(match.group(1))
+                    plan_sheets.append({
+                        'sheet': sheet_name,
+                        'year': year
+                    })
+            
+            plan_sheets.sort(key=lambda x: x['year'], reverse=True)
+            
+            if not plan_sheets:
+                return {
+                    'ok': False,
+                    'message': 'No se encontraron hojas con formato "Plan XXXX"'
+                }
+            
+            all_dataframes = []
+            
+            # Limpiar nombres de columnas
+            def limpieza_nombre_columnas(col_name):
+                column_mapping = {
+                    'DURACIÓN  (HORAS)': 'DURACION_HORAS',
+                    'DURACIÓN (HORAS)': 'DURACION_HORAS',
+                    '% CUMPLIMIENTO': 'PORCENTAJE_CUMPLIMIENTO',
+                    '# TRABAJADORES PROGRAMADOS': 'NUM_TRABAJADORES_PROGRAMADOS',
+                    '# TRABAJADORES ASISTENTES': 'NUM_TRABAJADORES_ASISTENTES',
+                    '% COBERTURA': 'PORCENTAJE_COBERTURA',
+                    'TEMÁTICA': 'TEMATICA',
+                    'ORIGEN':'FACILITADOR_ORIGEN',
+                    'ENTIDAD':'FACILITADOR_ENTIDAD'
+                }
+                
+                if col_name in column_mapping:
+                    return column_mapping[col_name]
+                
+                clean_name = unicodedata.normalize('NFD', str(col_name))
+                clean_name = ''.join(c for c in clean_name if unicodedata.category(c) != 'Mn')
+                clean_name = re.sub(r'[%#\(\)\s,;{}\n\t=]', '_', clean_name)
+                clean_name = re.sub(r'_+', '_', clean_name)
+                clean_name = clean_name.strip('_')
+                
+                if not clean_name:
+                    clean_name = 'COLUMN'
+                
+                return clean_name.upper()
+            
+            # Procesar cada hoja encontrada
+            for sheet_info in plan_sheets:
+                sheet_name = sheet_info['sheet']
+                year = sheet_info['year']
+                
+                try:
+                    df = pd.read_excel(BytesIO(data), sheet_name=sheet_name)
+                    
+                    # Buscar encabezados
+                    header_row = None
+                    for idx, row in df.iterrows():
+                        if any('SOCIEDAD' in str(cell) for cell in row):
+                            header_row = idx
+                            break
+                    
+                    if header_row is None:
+                        header_row = 0
+                    
+                    df.columns = df.iloc[header_row]
+                    df = df.iloc[header_row + 1:].reset_index(drop=True)
+                    
+                    df.columns = [str(col).strip() if col is not None else f'Col_{i}' 
+                                for i, col in enumerate(df.columns)]
+                    
+                    df = df.dropna(how='all')
+                    df = df.dropna(axis=1, how='all')
+                    
+                    # Limpiar nombres de columnas
+                    original_columns = df.columns.tolist()
+                    clean_columns = [limpieza_nombre_columnas(col) for col in original_columns]
+                    column_rename_dict = dict(zip(original_columns, clean_columns))
+                    df = df.rename(columns=column_rename_dict)
+                    
+                    # Procesar porcentajes
+                    percentage_columns = [limpieza_nombre_columnas(col) for col in original_columns if '%' in str(col)]
+                    for col in percentage_columns:
+                        if col in df.columns:
+                            df[col] = pd.to_numeric(df[col].astype(str).str.replace('%', ''), errors='coerce')
+                    
+                    # Procesar columnas numéricas
+                    numeric_columns_mapping = {
+                        'DURACIÓN  (HORAS)': 'DURACION_HORAS',
+                        'DURACIÓN (HORAS)': 'DURACION_HORAS',
+                        '# TRABAJADORES PROGRAMADOS': 'NUM_TRABAJADORES_PROGRAMADOS',
+                        '# TRABAJADORES ASISTENTES': 'NUM_TRABAJADORES_ASISTENTES'
+                    }
+        
+                    for original_col, clean_col in numeric_columns_mapping.items():
+                        if clean_col in df.columns:
+                            df[clean_col] = pd.to_numeric(df[clean_col], errors='coerce')
+
+                    df['ANO'] = year
+                    df['HOJA_ORIGEN'] = sheet_name
+                    
+                    for col in df.columns:
+                        if df[col].dtype == 'object':
+                            df[col] = df[col].astype(str)                
+                    
+                    if len(df) > 0:
+                        all_dataframes.append(df)
+                    
+                except Exception as e:
+                    logging.warning(f"Error procesando {sheet_name}: {str(e)}")
+                    continue
+            
+            # Consolidar datos
+            if all_dataframes:
+                df_final = pd.concat(all_dataframes, ignore_index=True)
+            else:
+                return {
+                    'ok': False,
+                    'message': 'No se pudieron procesar datos de ninguna hoja'
+                }
+            
+            count_rows = df_final.shape[0]
+            buffer = BytesIO()
+            df_final.to_parquet(buffer, index=False, engine='pyarrow')
+            buffer.seek(0)
+            parquet_bytes = buffer.read()
+            
+            return {
+                "ok": True,
+                "message": parquet_bytes,
+                "count_rows": count_rows
+            }
+            
+        except Exception as e:
+            logging.error(f"Error en process_capacitacioncontrolb: {str(e)}")
+            return {
+                'ok': False,
+                'message': str(e)
+            }
+        
+    def process_programadorppto(self, data: bytes):
+        try:
+            df = pd.read_excel(BytesIO(data), sheet_name='Base datos')
+            logging.warning(f"Filas iniciales: {len(df)}")
+            logging.warning(f"Columnas iniciales: {list(df.columns)}")
+            
+            df.columns = [str(col).strip() if col is not None else f'Col_{i}' 
+                        for i, col in enumerate(df.columns)]
+            
+            # Columnas necesarias
+            df = df[['CIA','Grupo','E3', 'FINCA','PROGRAMA','BLOQUE','FECHA','SEM.']].copy()
+
+            df = df.rename(columns={'CIA': 'COMPANIA', 'SEM.': 'SEMANA','Grupo': 'GRUPO'})
+            df = df.dropna(how='all')
+            df = df.drop_duplicates()
+            df = df.astype(str)
+
+            logging.warning(f"Filas finales: {len(df)}")
+            logging.warning(f"Columnas finales: {list(df.columns)}")
+            
+            count_rows = df.shape[0]
+            buffer = BytesIO()
+            df.to_parquet(buffer, index=False, engine='pyarrow')
+            buffer.seek(0)
+            parquet_bytes = buffer.read()
+            
+            
+            return {
+                "ok": True,
+                "message": parquet_bytes,
+                "count_rows": count_rows
+            }
+            
+        except Exception as e:
+            return {
+                'ok': False,
+                'message': str(e)
+            }
+
+    def process_programasaspersion(self, data: bytes):
+        """
+        Procesa datos de programas de aspersión desde un archivo Excel.
+        Detecta fechas en formato DD-MMM-YYYY seguidas de fincas y las normaliza.
+        """
+        try:
+            df = pd.read_excel(BytesIO(data), sheet_name='CUMPLIMIENTO', header=None)
+            
+            logging.warning(f"Cantidad de columnas: {len(df.columns)}")
+            
+            datos_procesados = []
+            fecha_actual = None
+            patron_fecha = re.compile(r'\d{1,2}-[A-Za-z]{3}-\d{4}')
+            meses = {
+                'Jan': '01', 'Feb': '02', 'Mar': '03', 'Apr': '04', 'May': '05', 'Jun': '06',
+                'Jul': '07', 'Aug': '08', 'Sep': '09', 'Oct': '10', 'Nov': '11', 'Dec': '12'
+            }
+            
+            # Desde el índice 3
+            for index in range(3, len(df)):
+                row = df.iloc[index]
+                
+                # N=13, Q=16, R=17
+                valor = str(row.iloc[13]).strip() if pd.notna(row.iloc[13]) else ""
+                estado = str(row.iloc[16]).strip() if len(row) > 16 and pd.notna(row.iloc[16]) else ""
+                porcentaje = str(row.iloc[17]).strip() if len(row) > 17 and pd.notna(row.iloc[17]) else ""
+                
+                # Detener procesamiento si encuentra "Total general"
+                if "total general" in valor.lower():
+                    logging.warning(f"Se encontró 'Total general' en fila {index}. Deteniendo procesamiento.")
+                    break
+                
+                if valor in ['nan', '']:
+                    continue
+                    
+                # Detectar fecha - puede venir como datetime string o como texto DD-MMM-YYYY
+                if ('00:00:00' in valor and len(valor) > 10) or patron_fecha.match(valor):
+                    if '00:00:00' in valor:
+                        fecha_actual = valor.split(' ')[0]  # Tomar solo la parte de fecha
+                        logging.warning(f"Fecha detectada en fila {index} (datetime string): {valor} -> {fecha_actual}")
+                    else:
+                        # Es una fecha en formato texto DD-MMM-YYYY
+                        try:
+                            dia, mes, año = valor.split('-')
+                            mes_num = meses.get(mes, '01')
+                            fecha_actual = f"{año}-{mes_num}-{dia.zfill(2)}"
+                            logging.warning(f"Fecha detectada en fila {index} (texto): {valor} -> {fecha_actual}")
+                        except:
+                            continue
+                else:
+                    # No es una fecha, verificar si es una finca
+                    if fecha_actual and valor.lower() not in ['producto', 'fecha', 'estado']:
+                        datos_procesados.append({
+                            'FECHA': fecha_actual,
+                            'FINCA': valor.upper(),
+                            'ESTADO': estado if estado != 'nan' else '',
+                            'PORC_CUMPLIMIENTO': porcentaje if porcentaje != 'nan' else ''
+                        })
+            
+            if not datos_procesados:
+                return {'ok': False, 'message': 'No se encontraron datos válidos'}
+            
+            df_final = pd.DataFrame(datos_procesados)
+            df_final = df_final.drop_duplicates()
+            
+            count_rows = df_final.shape[0]
+            buffer = BytesIO()
+            df_final.to_parquet(buffer, index=False, engine='pyarrow')
+            buffer.seek(0)
+            parquet_bytes = buffer.read()
+            
+            return {
+                "ok": True,
+                "message": parquet_bytes,
+                "count_rows": count_rows
+            }
+            
+        except Exception as e:
+            logging.error(f"Error en process_programasaspersion: {str(e)}")
+            return {'ok': False, 'message': str(e)}
+        
