@@ -1006,3 +1006,73 @@ class Util(object):
                 if Finca=="":
                     Finca=re.findall(patron, item)[0]
         return Piloto,Aeronave,Finca
+    
+    def process_vacaciones_control_b(self, data: bytes):
+        try:
+            df = pd.read_excel(BytesIO(data), header=[1, 2, 3])
+            df.rename(columns={'Unnamed: 0_level_0': 'cedula', 'Unnamed: 0_level_1': 'cedula', 'Unnamed: 0_level_2': 'Piloto','Unnamed: 1_level_1':'PILOTOS'}, inplace=True)
+            df.columns = df.columns.droplevel(2)
+            nuevas_columnas = []
+            for col in df.columns:
+                if isinstance(col, tuple):
+                    mes_anio = col[0]
+                    dia = col[1]
+                    if isinstance(mes_anio, datetime) :
+                        mes_anio = pd.to_datetime(mes_anio, format='%b-%y')
+
+                        fecha_completa = mes_anio.replace(day=dia)
+                        fecha_completa = str(fecha_completa)
+                        fecha_completa = fecha_completa.replace(' 00:00:00','')
+                        nuevas_columnas.append(fecha_completa)
+                    else:
+                        try:
+                            mes_anio = pd.to_datetime(mes_anio, format='%b-%y')
+                            fecha_completa = mes_anio.replace(day=dia)
+                            fecha_completa = str(fecha_completa)
+                            fecha_completa = fecha_completa.replace(' 00:00:00','')
+                            nuevas_columnas.append(fecha_completa)
+                        except:
+                            nuevas_columnas.append(dia)
+                else:
+                    nuevas_columnas.append('Piloto')
+
+            df.columns = nuevas_columnas
+            df = df.dropna(subset=['PILOTOS'])
+            df.columns = df.columns.astype(str)
+            df_long = df.melt(
+                id_vars=["PILOTOS","cedula"],       
+                var_name="Fecha",         
+                value_name="Estado"       
+            )
+            df_long['Estado'] = df_long['Estado'].apply(self.convertir_estado)
+            logging.warning(df_long.head())
+            count_rows = df_long.shape[0]
+            buffer = BytesIO()
+            df_long.to_parquet(buffer, index=False, engine='pyarrow')
+            buffer.seek(0)
+            parquet_bytes = buffer.read()
+            return {
+                "ok": True,
+                "message": parquet_bytes,
+                "count_rows": count_rows
+            }
+        except Exception as e:
+            logging.error(e,exc_info=True)
+            return None
+        
+    def convertir_estado(self,valor):
+        try:
+            if valor == 'D':
+                return 'DESCANSO'
+            elif valor == 'V':
+                return 'VACACIONES'
+            elif valor == 'I':
+                return 'INCAPACIDAD'
+            elif valor == 'EV':
+                return 'ENTRENAMIENTO DE VUELO'
+            elif valor == 'HV':
+                return 'HORAS VOLADAS'
+            else:
+                return 'ACTIVO'  
+        except :
+            return valor
