@@ -6,6 +6,7 @@ from src.adapters.azure_functions.capacitacioncontrolb import capacitacioncontro
 from src.adapters.azure_functions.programadorppto import programadorppto
 from src.adapters.azure_functions.programasaspersion import programasaspersion
 from src.adapters.azure_functions.gps import gps
+from src.adapters.azure_functions.vacaciones import vacaciones_control_b
 
 app = func.FunctionApp()
 
@@ -38,6 +39,11 @@ def run_programasaspersion(req: func.HttpRequest) -> func.HttpResponse:
 def run_gps(req: func.HttpRequest) -> func.HttpResponse:
     return gps(req)
 
+
+@app.route(route="vacacionescontrolb",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
+def run_vacaciones(req: func.HttpRequest) -> func.HttpResponse:
+    return vacaciones_control_b(req)
    
+
    
    
