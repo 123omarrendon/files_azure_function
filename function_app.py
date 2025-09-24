@@ -7,6 +7,8 @@ from src.adapters.azure_functions.programadorppto import programadorppto
 from src.adapters.azure_functions.programasaspersion import programasaspersion
 from src.adapters.azure_functions.gps import gps
 from src.adapters.azure_functions.vacaciones import vacaciones_control_b
+from src.adapters.azure_functions.alturas import alturas
+
 
 app = func.FunctionApp()
 
@@ -44,6 +46,8 @@ def run_gps(req: func.HttpRequest) -> func.HttpResponse:
 def run_vacaciones(req: func.HttpRequest) -> func.HttpResponse:
     return vacaciones_control_b(req)
    
-
+@app.route(route="altura",  methods=["POST"], auth_level=func.AuthLevel.ADMIN)
+def run_altura(req: func.HttpRequest) -> func.HttpResponse:
+    return alturas(req)
    
    

@@ -1076,3 +1076,26 @@ class Util(object):
                 return 'ACTIVO'  
         except :
             return valor
+        
+    def process_altura(self,data: bytes, sheets: str):
+        try:
+            df = pd.read_excel(data, sheet_name=f"{sheets}")
+            df.columns = df.columns.str.replace(r"[ \-/]", "_", regex=True)
+            # df.columns = df.columns.str.replace(r".1", "", regex=True)
+            df.columns = df.columns.str.replace(r"_#", "", regex=True)
+            df.columns = df.columns.str.replace(r"__", "_", regex=True)
+            df.columns = df.columns.str.replace(r"Ha_", "Ha", regex=True)
+            count_rows = df.shape[0]
+            buffer = BytesIO()
+            df = df.astype(str)
+            df.to_parquet(buffer, index=False, engine='pyarrow')
+            buffer.seek(0)
+            parquet_bytes = buffer.read()
+            return {
+                "ok": True,
+                "message": parquet_bytes,
+                "count_rows": count_rows
+            }
+        except Exception as e:
+            logging.error(e)
+            return None
